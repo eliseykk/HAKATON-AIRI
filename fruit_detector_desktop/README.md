@@ -2,17 +2,13 @@
 
 Приложение Windows распознаёт яблоки, бананы, груши и апельсины на JPEG и PNG. Показывает каждый найденный плод отдельной рамкой и по введённым массам оценивает КБЖУ. Сцены можно сохранить и открыть после перезапуска, а результаты выгрузить в JSON.
 
-## Запуск в Windows PowerShell
+## Запуск в Windows
 
-Откройте PowerShell в распакованной папке `fruit_detector_desktop`.
+Распакуйте ZIP в доступную для записи папку и дважды нажмите `start.cmd`.
 
-```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
-.\.venv\Scripts\python.exe desktop.py
-```
+Для первой установки нужен интернет. Скрипт создаёт локальную `.venv` и устанавливает зависимости. Если Python или WebView2 отсутствуют, скрипт попробует установить их через WinGet для текущего пользователя. При следующих запусках используется готовое окружение, пока не изменятся файлы требований.
 
-Если Windows сообщает, что нет WebView2, установите [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+Если Windows не находит WinGet, установите [App Installer](https://learn.microsoft.com/en-us/windows/package-manager/winget/) или установите недостающий компонент вручную. Ссылки на [Python для Windows](https://www.python.org/downloads/windows/) и [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) доступны на сайтах производителей. Если `.venv` перенесена с другого компьютера или её Python перестал запускаться, переименуйте её в `.venv-backup` и запустите `start.cmd` снова.
 
 **Без весов** нажмите **«Учебный пример»** для проверки рамок и истории. Для загруженного фото можно проверить формат, просмотр и ручной расчёт КБЖУ. Учебные и реальные сцены хранятся отдельно в `%LOCALAPPDATA%\FruitDetector\demo` и `%LOCALAPPDATA%\FruitDetector\model`.
 
@@ -23,6 +19,8 @@ py -m venv .venv
 1. Установите в окружение приложения версию RF-DETR, использовавшуюся при обучении, и подходящую сборку PyTorch. Запуск на ноутбуке можно начать с CPU.
 2. Скопируйте чекпойнт в папку приложения. Скопируйте `model.example.json` в `model.json` и впишите путь к чекпойнту, фактический вариант модели, базу ID и порог уверенности. Числа в примере демонстрируют формат.
 3. Проверьте соответствие ID названиям на известных фото с каждым из четырёх классов. `class_id_base` относится к ID в выдаче `predict()`, а экспорт приложения использует ID от 0.
+
+Для передачи готовой модели положите рядом со `start.cmd` настроенный `model.json`, веса и `requirements-model.txt` с проверенными зависимостями RF-DETR и PyTorch для Windows. Скрипт установит зависимости модели автоматически.
 
 ## КБЖУ и история
 

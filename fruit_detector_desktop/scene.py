@@ -23,13 +23,16 @@ def read_photo(path):
 
 
 def analyze_scene(path, detector, *, save_image=True):
-    image = read_photo(path)
+    return analyze_photo(read_photo(path), Path(path).name, detector, save_image=save_image)
+
+
+def analyze_photo(image, filename, detector, *, save_image=True):
     if detector is None:
-        return make_scene(Path(path).name, image, [], "upload_only", save_image=save_image)
+        return make_scene(filename, image, [], "upload_only", save_image=save_image)
     start = perf_counter()
     detections = detector.predict(image)
     elapsed_ms = (perf_counter() - start) * 1000
-    return make_scene(Path(path).name, image, detections, "rfdetr", elapsed_ms, save_image=save_image)
+    return make_scene(filename, image, detections, "rfdetr", elapsed_ms, save_image=save_image)
 
 
 def make_scene(filename, image, detections, mode, elapsed_ms=None, *, save_image=True):

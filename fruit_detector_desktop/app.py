@@ -5,19 +5,30 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
 import gradio as gr
 
+from archive_photos import (
+    MAX_PHOTO_BYTES, MAX_UPLOAD_BYTES, list_archive_photos, read_archive_photo,
+)
 from detector import CLASSES, NAMES, sample_scene
 from nutrition import KEYS, calculate_nutrition
-from scene import analyze_scene, make_scene, render_photo
+from scene import analyze_photo, analyze_scene, make_scene, render_photo
 from settings import add_model_arguments, load_detector
 from storage import SceneStore
 
-HEADERS = ["Класс", "Количество"]
+HEADERS = ["Фрукт", "Количество"]
 NUTRITION_HEADERS = ["Фрукт", "Масса, г", "Ккал", "Б, г", "Ж, г", "У, г"]
 LABELS = dict(zip(CLASSES, NAMES, strict=True))
 CSS = """
 .gradio-container { max-width: 1160px !important; }
 #intro { padding: 18px 0 8px; }
 #intro h1 { font-size: clamp(2rem, 3.8vw, 3rem); letter-spacing: -.04em; }
+#recognition-actions { align-items: center; }
+#recognize-button { flex: 1 1 155px; min-width: 0; }
+#example-button { flex: 0 0 auto; width: auto; min-width: 0; }
+#recognition-status.result-error textarea {
+    color: #b91c1c;
+    border-color: #ef4444;
+    background: #fef2f2;
+}
 """
 
 
@@ -50,25 +61,69 @@ def nutrition_summary(nutrition):
 
 
 def build_app(store, detector=None):
-    def clear_result(message=""):
+    def clear_result(message="", preview=None):
+        status_value = f"Ошибка. {message}" if message else ""
+        status_classes = ["result-error"] if message else []
         return (
-            None, None, [], message, None, gr.update(interactive=False), "",
+            preview, None, [], gr.update(value=status_value, elem_classes=status_classes),
+            None, gr.update(interactive=False), "",
             *([None] * len(CLASSES)), [], "",
         )
 
     def show_scene(scene):
         image = scene["image_png"]
         original = render_photo(image, {"detections": []})
+        annotated, counts, status = scene_summary(image, scene["result"])
         return (
-            original, *scene_summary(image, scene["result"]), scene,
+            original, annotated, counts, gr.update(value=status, elem_classes=[]), scene,
             gr.update(interactive=True), "", *([None] * len(CLASSES)), [], "",
         )
 
-    def analyze(path):
+    def analyze(path, album):
         try:
+            if path and Path(path).suffix.lower() == ".zip":
+                if album is None or album["path"] != path:
+                    album = {"path": path, "photos": list_archive_photos(path), "position": 0}
+                entry = album["photos"][album["position"]]
+                return show_scene(analyze_photo(read_archive_photo(path, entry), entry[1], detector))
+            if path and Path(path).stat().st_size > MAX_PHOTO_BYTES:
+                raise ValueError("Выберите фото размером до 32 МиБ.")
             return show_scene(analyze_scene(path, detector))
+        except OSError:
+            return clear_result("Не удалось открыть загруженный файл.")
         except (ValueError, RuntimeError) as error:
             return clear_result(str(error))
+
+    def display_archive(album):
+        position = album["position"]
+        photos = album["photos"]
+        entry = photos[position]
+        try:
+            result = clear_result(preview=read_archive_photo(album["path"], entry))
+        except ValueError as error:
+            result = clear_result(str(error))
+        return (
+            *result, album, gr.update(visible=True), f"{position + 1} / {len(photos)} · {entry[1]}",
+            gr.update(interactive=position > 0),
+            gr.update(interactive=position + 1 < len(photos)),
+        )
+
+    def open_upload(path):
+        if path and Path(path).suffix.lower() == ".zip":
+            try:
+                photos = list_archive_photos(path)
+            except ValueError as error:
+                return (*clear_result(str(error)), None, gr.update(visible=False), "",
+                        gr.update(interactive=False), gr.update(interactive=False))
+            return display_archive({"path": path, "photos": photos, "position": 0})
+        return (*clear_result(), None, gr.update(visible=False), "",
+                gr.update(interactive=False), gr.update(interactive=False))
+
+    def move_photo(album, step):
+        if album is None:
+            return open_upload(None)
+        position = min(max(album["position"] + step, 0), len(album["photos"]) - 1)
+        return display_archive({**album, "position": position})
 
     def show_example():
         image, detections = sample_scene()
@@ -104,22 +159,39 @@ def build_app(store, detector=None):
 
     with gr.Blocks(title="Детектор фруктов", css=CSS, theme=gr.themes.Soft(primary_hue="green")) as app:
         current_scene = gr.State()
+        current_album = gr.State()
         gr.Markdown("# Детектор фруктов", elem_id="intro")
         with gr.Tab("Распознавание"):
             with gr.Row():
                 upload = gr.File(
-                    label="Фотография", file_types=[".jpg", ".jpeg", ".png"], type="filepath"
+                    label="Фото или ZIP-архив", file_types=[".jpg", ".jpeg", ".png", ".zip"],
+                    type="filepath",
                 )
-                with gr.Column():
+                with gr.Column(), gr.Row(elem_id="recognition-actions"):
                     analyze_button = gr.Button(
-                        "Распознать" if detector else "Проверить загрузку", variant="primary"
+                        "Распознать фрукты", variant="primary", elem_id="recognize-button",
                     )
-                    example_button = gr.Button("Учебный пример")
-                    status = gr.Textbox(label="Результат", interactive=False)
+                    example_button = gr.Button(
+                        "Учебный пример", size="sm", variant="secondary",
+                        elem_id="example-button", visible=detector is None,
+                    )
+            with gr.Row(visible=False) as archive_navigation:
+                previous_photo = gr.Button("Назад", size="sm", interactive=False)
+                archive_position = gr.Textbox(label="Кадр из архива", interactive=False, scale=4)
+                next_photo = gr.Button("Вперёд", size="sm", interactive=False)
+            with gr.Row(equal_height=False):
+                with gr.Column(scale=1, min_width=0):
+                    counts = gr.Dataframe(
+                        headers=HEADERS, datatype=["str", "str"], max_height=220, interactive=False,
+                    )
+                with gr.Column(scale=1, min_width=0):
+                    status = gr.Textbox(
+                        label="Результат", elem_id="recognition-status",
+                        lines=3, max_lines=6, interactive=False,
+                    )
             with gr.Row():
                 original = gr.Image(label="Исходное фото", interactive=False)
                 output = gr.Image(label="Фото с рамками", interactive=False)
-            counts = gr.Dataframe(headers=HEADERS, datatype=["str", "str"], interactive=False)
             gr.Markdown("### КБЖУ\nВведите общую массу съедобной части каждого фрукта. Пустые поля пропускаются.")
             with gr.Row():
                 masses = [gr.Number(label=f"{label}, г", value=None, minimum=0) for label in NAMES]
@@ -128,7 +200,7 @@ def build_app(store, detector=None):
             nutrition_source = gr.Markdown()
             with gr.Row():
                 save_button = gr.Button("Сохранить в историю", interactive=False)
-                save_status = gr.Textbox(label="Сохранение", interactive=False)
+                save_status = gr.Textbox(label="Сохранение", lines=3, max_lines=6, interactive=False)
         with gr.Tab("История"):
             with gr.Row():
                 with gr.Column():
@@ -136,7 +208,7 @@ def build_app(store, detector=None):
                     with gr.Row():
                         refresh = gr.Button("Обновить список")
                         open_button = gr.Button("Открыть", variant="primary")
-                    history_status = gr.Textbox(label="Результат", interactive=False)
+                    history_status = gr.Textbox(label="Результат", lines=3, max_lines=6, interactive=False)
                     history_counts = gr.Dataframe(headers=HEADERS, interactive=False)
                     with gr.Row():
                         export_one = gr.Button("JSON записи")
@@ -150,9 +222,28 @@ def build_app(store, detector=None):
             original, output, counts, status, current_scene, save_button, save_status,
             *masses, nutrition_table, nutrition_source,
         ]
-        analyze_button.click(analyze, upload, result_outputs, api_name="analyze")
-        example_button.click(show_example, outputs=result_outputs, api_name="example")
-        upload.change(clear_result, outputs=result_outputs)
+        archive_outputs = [
+            *result_outputs, current_album, archive_navigation, archive_position,
+            previous_photo, next_photo,
+        ]
+        analyze_button.click(
+            analyze, [upload, current_album], result_outputs,
+            api_name="analyze", concurrency_id="recognition",
+        )
+        example_button.click(
+            show_example, outputs=result_outputs, api_name="example", concurrency_id="recognition",
+        )
+        upload.change(
+            open_upload, upload, archive_outputs, api_name="open_upload", concurrency_id="recognition",
+        )
+        previous_photo.click(
+            lambda album: move_photo(album, -1), current_album, archive_outputs,
+            api_name="previous_photo", concurrency_id="recognition",
+        )
+        next_photo.click(
+            lambda album: move_photo(album, 1), current_album, archive_outputs,
+            api_name="next_photo", concurrency_id="recognition",
+        )
         calculate_button.click(
             lambda *values: nutrition_summary(get_nutrition(values)),
             masses, [nutrition_table, nutrition_source], api_name="nutrition",
@@ -192,7 +283,7 @@ def start_app(*, desktop=False):
     except (ValueError, OSError, ImportError) as error:
         parser.exit(1, f"{error}\n")
     return app.launch(
-        server_name="127.0.0.1", server_port=args.port, share=False, max_file_size="32mb",
+        server_name="127.0.0.1", server_port=args.port, share=False, max_file_size=MAX_UPLOAD_BYTES,
         allowed_paths=[str(export_dir)], prevent_thread_lock=desktop,
     ), app
 
