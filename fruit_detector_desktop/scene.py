@@ -35,20 +35,24 @@ def analyze_photo(image, filename, detector, *, save_image=True):
     return make_scene(filename, image, detections, "rfdetr", elapsed_ms, save_image=save_image)
 
 
+def detection_summary(rows):
+    counts = Counter(row["class"] for row in rows)
+    return {"counts": {name: counts[name] for name in CLASSES}, "detections": rows}
+
+
 def make_scene(filename, image, detections, mode, elapsed_ms=None, *, save_image=True):
-    counts = Counter(d.class_id for d in detections)
+    rows = [
+        {"class_id": d.class_id, "class": CLASSES[d.class_id],
+         "confidence": d.confidence, "bbox_xyxy": list(d.xyxy)}
+        for d in detections
+    ]
     scene = {
         "filename": filename,
         "result": {
             "mode": mode,
             "image_size": {"width": image.width, "height": image.height},
             "inference_ms": elapsed_ms,
-            "counts": {name: counts[i] for i, name in enumerate(CLASSES)},
-            "detections": [
-                {"class_id": d.class_id, "class": CLASSES[d.class_id],
-                 "confidence": d.confidence, "bbox_xyxy": list(d.xyxy)}
-                for d in detections
-            ],
+            **detection_summary(rows),
         },
     }
     if save_image:

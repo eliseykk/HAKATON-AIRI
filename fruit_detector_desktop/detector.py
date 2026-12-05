@@ -11,7 +11,7 @@ COLORS = ("#d5244d", "#8a6700", "#227a47", "#c54e00")
 @dataclass(frozen=True)
 class Detection:
     class_id: int
-    confidence: float
+    confidence: float | None
     xyxy: tuple[float, float, float, float]
 
 
@@ -33,7 +33,9 @@ def clean_detections(detections, image):
     result = []
     for detection in detections:
         x1, y1, x2, y2 = detection.xyxy
-        if not all(isfinite(value) for value in (*detection.xyxy, detection.confidence)):
+        if not all(isfinite(value) for value in detection.xyxy):
+            continue
+        if detection.confidence is not None and not isfinite(detection.confidence):
             continue
         x1, x2 = max(0, x1), min(width, x2)
         y1, y2 = max(0, y1), min(height, y2)
@@ -50,14 +52,15 @@ def annotate(image, detections):
     draw = ImageDraw.Draw(preview)
     width = max(2, round(max(preview.size) / 300))
     font = ImageFont.load_default(size=max(13, round(max(preview.size) / 58)))
-    for detection in sorted(detections, key=lambda item: item.confidence):
+    for detection in sorted(detections, key=lambda item: item.confidence if item.confidence is not None else 1.0):
         i = detection.class_id
         x1, y1, x2, y2 = detection.xyxy
         x1, x2 = round(x1 * scale_x), min(preview.width - 1, round(x2 * scale_x))
         y1, y2 = round(y1 * scale_y), min(preview.height - 1, round(y2 * scale_y))
         x1, y1 = min(x1, x2), min(y1, y2)
         draw.rectangle((x1, y1, x2, y2), outline=COLORS[i], width=width)
-        label = f"{CLASSES[i]}  {detection.confidence:.0%}"
+        score = "manual" if detection.confidence is None else f"{detection.confidence:.0%}"
+        label = f"{CLASSES[i]}  {score}"
         label_width = round(draw.textlength(label, font=font)) + 12
         label_height = font.size + 10
         left = max(0, min(x1, preview.width - label_width))

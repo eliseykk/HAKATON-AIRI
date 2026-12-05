@@ -52,6 +52,14 @@ class SceneStore:
             return None
         return bytes(row["image_png"]), self.record(row)
 
+    def recent(self, *, limit, offset=0):
+        with closing(self.connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM scenes ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)
+            )
+            for row in rows:
+                yield row["image_png"], self.record(row)
+
     @staticmethod
     def record(row):
         return {
