@@ -10,9 +10,11 @@
 
 Если Windows не находит WinGet, установите [App Installer](https://learn.microsoft.com/en-us/windows/package-manager/winget/) или установите недостающий компонент вручную. Ссылки на [Python для Windows](https://www.python.org/downloads/windows/) и [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) доступны на сайтах производителей. Если `.venv` перенесена с другого компьютера или её Python перестал запускаться, переименуйте её в `.venv-backup` и запустите `start.cmd` снова.
 
-**Без весов** нажмите **«Учебный пример»** для проверки рамок и истории. Для загруженного фото можно проверить формат, просмотр и ручной расчёт КБЖУ. Учебные и реальные сцены хранятся отдельно в `%LOCALAPPDATA%\FruitDetector\demo` и `%LOCALAPPDATA%\FruitDetector\model`.
+## Учебный режим
 
-Для проверки интерфейса в обычном браузере запустите `app.py` вместо `desktop.py` и откройте <http://127.0.0.1:7860>. Для этого достаточно зависимостей из `requirements.txt`.
+Закройте приложение. Если в папке есть `model.json`, временно переименуйте его, например в `model.backup.json`, и снова запустите `start.cmd`. Нажмите **«Учебный пример»**, чтобы проверить рамки и историю. Для работы с моделью верните файлу конфигурации имя `model.json`.
+
+Для просмотра учебного интерфейса в браузере достаточно установить зависимости из `requirements.txt` и запустить `app.py`. Откройте <http://127.0.0.1:7860>. Учебные и реальные сцены хранятся отдельно в `%LOCALAPPDATA%\FruitDetector\demo` и `%LOCALAPPDATA%\FruitDetector\model`.
 
 ## Подключение весов
 

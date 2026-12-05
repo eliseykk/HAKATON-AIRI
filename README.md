@@ -22,7 +22,7 @@
 
 ### Запуск с RF-DETR Small
 
-Установите [Git для Windows](https://git-scm.com/install/windows) с Git LFS. Выполните в PowerShell. Git LFS скачает итоговые веса `checkpoint_best_total.pth`. Конфигурация `model.json` и зависимости `requirements-model.txt` уже входят в репозиторий.
+Установите [Git для Windows](https://git-scm.com/install/windows) с Git LFS. Выполните команды ниже в PowerShell из папки, куда хотите скачать проект. Репозиторий публичный, для скачивания по HTTPS вход в GitHub и SSH-ключ не нужны. Git LFS скачает итоговые веса `checkpoint_best_total.pth`, а `model.json` и `requirements-model.txt` уже входят в репозиторий.
 
 ```powershell
 git lfs install
@@ -155,7 +155,7 @@ JSON содержит имена файлов, классы, координат�
 2. Проверьте рамки, подписи, уверенность и счётчики по классам. Нажмите «Сохранить в историю».
 3. Перезапустите приложение, откройте запись во вкладке «История» и скачайте «JSON выбранного фото» или «JSON всей истории».
 
-SQLite хранит фотографии и результаты в `%LOCALAPPDATA%\FruitDetector\model`. По кнопке «Учебный пример» можно пройти сценарий без чекпойнта. Эта сцена хранится в `%LOCALAPPDATA%\FruitDetector\demo`.
+SQLite хранит фотографии и результаты в `%LOCALAPPDATA%\FruitDetector\model`. Чтобы пройти сценарий без чекпойнта, запустите [учебный режим](fruit_detector_desktop/README.md#учебный-режим). Его сцены хранятся в `%LOCALAPPDATA%\FruitDetector\demo`.
 
 На скриншотах показаны учебная сцена с рамками и запись в истории.
 
