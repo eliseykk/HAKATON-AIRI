@@ -1,0 +1,201 @@
+import os
+from pathlib import Path
+
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+
+import gradio as gr
+
+from detector import CLASSES, NAMES, sample_scene
+from nutrition import KEYS, calculate_nutrition
+from scene import analyze_scene, make_scene, render_photo
+from settings import add_model_arguments, load_detector
+from storage import SceneStore
+
+HEADERS = ["Класс", "Количество"]
+NUTRITION_HEADERS = ["Фрукт", "Масса, г", "Ккал", "Б, г", "Ж, г", "У, г"]
+LABELS = dict(zip(CLASSES, NAMES, strict=True))
+CSS = """
+.gradio-container { max-width: 1160px !important; }
+#intro { padding: 18px 0 8px; }
+#intro h1 { font-size: clamp(2rem, 3.8vw, 3rem); letter-spacing: -.04em; }
+"""
+
+
+def scene_summary(image_png, result):
+    counts = [[label, result["counts"][key]] for key, label in LABELS.items()]
+    if result["mode"] == "example":
+        status = "Учебный пример. Рамки и уверенность заданы заранее."
+    elif result["mode"] == "upload_only":
+        status = "Фото загружено. Подключите веса для распознавания."
+        counts = [[label, "—"] for label in NAMES]
+    else:
+        count = len(result["detections"])
+        found = f"Найдено объектов: {count}" if count else "Фрукты не обнаружены"
+        status = f'{found}. Инференс: {result["inference_ms"]:.0f} мс.'
+    return render_photo(image_png, result), counts, status
+
+
+def nutrition_summary(nutrition):
+    if nutrition is None:
+        return [], ""
+    rows = [
+        [LABELS[item["class"]], item["mass_g"], *(item["values"][key] for key in KEYS)]
+        for item in nutrition["items"]
+    ]
+    rows.append(["Итого по введённым массам", "", *(nutrition["total"][key] for key in KEYS)])
+    links = ", ".join(
+        f'[{LABELS[item["class"]]}]({item["source"]})' for item in nutrition["items"]
+    )
+    return rows, f"Оценка по USDA FoodData Central на 100 г съедобной части. {links}."
+
+
+def build_app(store, detector=None):
+    def clear_result(message=""):
+        return (
+            None, None, [], message, None, gr.update(interactive=False), "",
+            *([None] * len(CLASSES)), [], "",
+        )
+
+    def show_scene(scene):
+        image = scene["image_png"]
+        original = render_photo(image, {"detections": []})
+        return (
+            original, *scene_summary(image, scene["result"]), scene,
+            gr.update(interactive=True), "", *([None] * len(CLASSES)), [], "",
+        )
+
+    def analyze(path):
+        try:
+            return show_scene(analyze_scene(path, detector))
+        except (ValueError, RuntimeError) as error:
+            return clear_result(str(error))
+
+    def show_example():
+        image, detections = sample_scene()
+        return show_scene(make_scene("учебный_пример.png", image, detections, "example"))
+
+    def get_nutrition(masses):
+        try:
+            return calculate_nutrition(dict(zip(CLASSES, masses, strict=True)))
+        except ValueError as error:
+            raise gr.Error(str(error)) from error
+
+    def save_scene(scene, *masses):
+        if scene is None:
+            raise gr.Error("Сначала обработайте фото или откройте учебный пример.")
+        result = {**scene["result"], "nutrition": get_nutrition(masses)}
+        scene_id = store.save({**scene, "result": result})
+        return f"Сцена №{scene_id} сохранена.", gr.update(choices=store.choices(), value=None)
+
+    def open_scene(scene_id):
+        stored = store.get(scene_id)
+        if stored is None:
+            return None, [], "", [], "", None
+        image_png, result = stored
+        return (*scene_summary(image_png, result), *nutrition_summary(result.get("nutrition")), None)
+
+    def export_selected(scene_id):
+        if scene_id is None:
+            raise gr.Error("Выберите запись из истории.")
+        path = store.export(scene_id)
+        if path is None:
+            raise gr.Error("Запись не найдена. Обновите список.")
+        return path
+
+    with gr.Blocks(title="Детектор фруктов", css=CSS, theme=gr.themes.Soft(primary_hue="green")) as app:
+        current_scene = gr.State()
+        gr.Markdown("# Детектор фруктов", elem_id="intro")
+        with gr.Tab("Распознавание"):
+            with gr.Row():
+                upload = gr.File(
+                    label="Фотография", file_types=[".jpg", ".jpeg", ".png"], type="filepath"
+                )
+                with gr.Column():
+                    analyze_button = gr.Button(
+                        "Распознать" if detector else "Проверить загрузку", variant="primary"
+                    )
+                    example_button = gr.Button("Учебный пример")
+                    status = gr.Textbox(label="Результат", interactive=False)
+            with gr.Row():
+                original = gr.Image(label="Исходное фото", interactive=False)
+                output = gr.Image(label="Фото с рамками", interactive=False)
+            counts = gr.Dataframe(headers=HEADERS, datatype=["str", "str"], interactive=False)
+            gr.Markdown("### КБЖУ\nВведите общую массу съедобной части каждого фрукта. Пустые поля пропускаются.")
+            with gr.Row():
+                masses = [gr.Number(label=f"{label}, г", value=None, minimum=0) for label in NAMES]
+            calculate_button = gr.Button("Рассчитать КБЖУ")
+            nutrition_table = gr.Dataframe(headers=NUTRITION_HEADERS, interactive=False)
+            nutrition_source = gr.Markdown()
+            with gr.Row():
+                save_button = gr.Button("Сохранить в историю", interactive=False)
+                save_status = gr.Textbox(label="Сохранение", interactive=False)
+        with gr.Tab("История"):
+            with gr.Row():
+                with gr.Column():
+                    entries = gr.Dropdown(label="Сохранённые сцены", choices=store.choices())
+                    with gr.Row():
+                        refresh = gr.Button("Обновить список")
+                        open_button = gr.Button("Открыть", variant="primary")
+                    history_status = gr.Textbox(label="Результат", interactive=False)
+                    history_counts = gr.Dataframe(headers=HEADERS, interactive=False)
+                    with gr.Row():
+                        export_one = gr.Button("JSON записи")
+                        export_all = gr.Button("JSON всей истории")
+                    export_file = gr.File(label="Скачать", interactive=False)
+                history_image = gr.Image(label="Сохранённая сцена", interactive=False)
+            history_nutrition = gr.Dataframe(headers=NUTRITION_HEADERS, interactive=False)
+            history_source = gr.Markdown()
+
+        result_outputs = [
+            original, output, counts, status, current_scene, save_button, save_status,
+            *masses, nutrition_table, nutrition_source,
+        ]
+        analyze_button.click(analyze, upload, result_outputs, api_name="analyze")
+        example_button.click(show_example, outputs=result_outputs, api_name="example")
+        upload.change(clear_result, outputs=result_outputs)
+        calculate_button.click(
+            lambda *values: nutrition_summary(get_nutrition(values)),
+            masses, [nutrition_table, nutrition_source], api_name="nutrition",
+        )
+        save_button.click(save_scene, [current_scene, *masses], [save_status, entries], api_name="save")
+        refresh.click(lambda: gr.update(choices=store.choices(), value=None), outputs=entries)
+        app.load(lambda: gr.update(choices=store.choices()), outputs=entries)
+        history_outputs = [
+            history_image, history_counts, history_status, history_nutrition, history_source, export_file,
+        ]
+        open_button.click(open_scene, entries, history_outputs, api_name="open_scene")
+        entries.input(lambda: (None, [], "", [], "", None), outputs=history_outputs)
+        export_one.click(export_selected, entries, export_file, api_name="export_scene")
+        export_all.click(store.export, outputs=export_file, api_name="export_history")
+    return app
+
+
+def prepare_app(args):
+    detector = load_detector(args)
+    default_data = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+    store = SceneStore(args.data_dir or default_data / "FruitDetector" / ("model" if detector else "demo"))
+    export_dir = store.data_dir / "exports"
+    export_dir.mkdir(exist_ok=True)
+    return build_app(store, detector), export_dir
+
+
+def start_app(*, desktop=False):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Детектор фруктов")
+    add_model_arguments(parser)
+    parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--port", type=int, default=None if desktop else 7860)
+    args = parser.parse_args()
+    try:
+        app, export_dir = prepare_app(args)
+    except (ValueError, OSError, ImportError) as error:
+        parser.exit(1, f"{error}\n")
+    return app.launch(
+        server_name="127.0.0.1", server_port=args.port, share=False, max_file_size="32mb",
+        allowed_paths=[str(export_dir)], prevent_thread_lock=desktop,
+    ), app
+
+
+if __name__ == "__main__":
+    start_app()

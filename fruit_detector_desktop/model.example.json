@@ -1,0 +1,8 @@
+{
+  "weights": "checkpoint_best_total.pth",
+  "variant": "Small",
+  "class_id_base": 0,
+  "threshold": 0.35,
+  "device": "cpu",
+  "classes": ["apple", "banana", "pear", "orange"]
+}
