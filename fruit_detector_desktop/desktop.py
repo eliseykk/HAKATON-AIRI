@@ -14,7 +14,7 @@ def main():
     (_, address, _), app = start_app(desktop=True)
     try:
         webview.settings["ALLOW_DOWNLOADS"] = True
-        webview.create_window("Детектор фруктов", address, width=1180, height=850, min_size=(650, 540))
+        webview.create_window("Фруктозка", address, width=1180, height=850, min_size=(650, 540))
         webview.start(gui="edgechromium")
     finally:
         app.close()

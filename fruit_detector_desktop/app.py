@@ -20,11 +20,25 @@ from scene import analyze_photo, make_scene, read_photo, render_photo
 from settings import add_model_arguments, load_detector
 from storage import SceneStore
 
+APP_TITLE = "Фруктозка"
 HEADERS = ["Фрукт", "Количество"]
 NUTRITION_HEADERS = ["Фрукт", "Масса, г", "Ккал", "Б, г", "Ж, г", "У, г"]
 LABELS = dict(zip(CLASSES, NAMES, strict=True))
 REFERENCE_MASSES = tuple(CATALOG[name]["medium_mass_g"] for name in CLASSES)
 HISTORY_PAGE_SIZE = 8
+THEME = gr.themes.Soft(primary_hue="pink", secondary_hue="purple").set(
+    color_accent="#a2446d",
+    color_accent_soft="#fae9f1",
+    block_label_background_fill="#fae9f1",
+    block_label_text_color="#733451",
+    block_title_text_color="#733451",
+    button_primary_background_fill="#76519e",
+    button_primary_background_fill_hover="#624185",
+    button_secondary_background_fill="#f9edf4",
+    button_secondary_background_fill_hover="#f4e3ef",
+    checkbox_label_background_fill_selected="#76519e",
+    checkbox_background_color_selected="#624185",
+)
 CSS = """
 .gradio-container { max-width: 1320px !important; }
 #intro { padding: 18px 0 8px; }
@@ -34,6 +48,31 @@ CSS = """
 #frame-arrows button { flex: 1 1 0; min-width: 0; }
 #nutrition-options { align-items: flex-end; }
 #nutrition-options button { flex: 0 0 auto; }
+.weight-field input[type="number"]:enabled {
+    min-height: 42px;
+    background: #fff;
+    border: 1px solid #aa8abc;
+}
+.dark .weight-field input[type="number"]:enabled {
+    background: var(--input-background-fill);
+}
+.weight-field input[type="number"]:enabled:focus {
+    border-color: #76519e;
+    box-shadow: 0 0 0 2px #76519e;
+}
+.weight-field input[type="number"]:enabled:out-of-range {
+    border-color: var(--error-border-color);
+}
+#frame-results-heading h2 {
+    margin: 0;
+    font-size: 1.05rem;
+    line-height: 1.35;
+}
+#frame-counts td:nth-child(2) [data-editable="false"] {
+    font-size: 1.12rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
 #history-pages button { flex: 1 1 0; min-width: 0; }
 #history-gallery .caption-label { white-space: pre-line; }
 #recognition-status.result-error textarea {
@@ -68,10 +107,14 @@ def nutrition_summary(nutrition):
         for item in nutrition["items"]
     ]
     rows.append(["Итого", "", *(nutrition["total"][key] for key in KEYS)])
+    total_style = "background-color: #fae9f1; color: #572742; font-weight: 700"
+    styling = [[""] * len(NUTRITION_HEADERS) for _ in nutrition["items"]]
+    styling.append([total_style] * len(NUTRITION_HEADERS))
+    table = {"data": rows, "headers": NUTRITION_HEADERS, "metadata": {"styling": styling}}
     links = ", ".join(
         f'[{LABELS[item["class"]]}]({item["source"]})' for item in nutrition["items"]
     )
-    return rows, f"Оценка по USDA FoodData Central на 100 г съедобной части. {links}."
+    return table, f"Оценка по USDA FoodData Central на 100 г съедобной части. {links}."
 
 
 def build_app(store, detector=None):
@@ -295,7 +338,8 @@ def build_app(store, detector=None):
             gr.update(value=cards, visible=bool(cards), selected_index=None), scene_ids, page,
             gr.update(value="Здесь появятся сохранённые фото.", visible=not cards),
             gr.update(visible=page > 0 or has_more), gr.update(interactive=page > 0),
-            f"Страница {page + 1}", gr.update(interactive=has_more), gr.update(visible=False), None, None,
+            f"Страница {page + 1}", gr.update(interactive=has_more),
+            gr.update(visible=False), None, gr.update(value=None, visible=False),
         )
 
     def open_scene(scene_ids, evt: gr.SelectData):
@@ -304,30 +348,34 @@ def build_app(store, detector=None):
         scene_id = scene_ids[evt.index]
         stored = store.get(scene_id)
         if stored is None:
-            return gr.update(visible=False), "", None, [], "", [], "", None, None
+            return (gr.update(visible=False), "", None, [], "", [], "", None,
+                    gr.update(value=None, visible=False))
         image_png, result = stored
         title = f'{history_date(result)} · {result["filename"]}'
         nutrition_rows, source = nutrition_summary(result.get("nutrition"))
         return (
             gr.update(visible=True), title, *scene_summary(image_png, result), nutrition_rows,
-            source or "КБЖУ для этого фото не сохранено.", scene_id, None,
+            source or "КБЖУ для этого фото не сохранено.", scene_id, gr.update(value=None, visible=False),
         )
+
+    def prepare_history_download(scene_id=None):
+        path = store.export(scene_id)
+        if path is None:
+            raise gr.Error("Запись не найдена. Обновите список.")
+        return gr.update(value=path, visible=True)
 
     def export_selected(scene_id):
         if scene_id is None:
             raise gr.Error("Выберите запись из истории.")
-        path = store.export(scene_id)
-        if path is None:
-            raise gr.Error("Запись не найдена. Обновите список.")
-        return path
+        return prepare_history_download(scene_id)
 
-    with gr.Blocks(title="Детектор фруктов", css=CSS, theme=gr.themes.Soft(primary_hue="green")) as app:
+    with gr.Blocks(title=APP_TITLE, css=CSS, theme=THEME) as app:
         current_scene = gr.State()
         current_album = gr.State()
         history_ids = gr.State([])
         history_page = gr.State(0)
         selected_history_id = gr.State()
-        gr.Markdown("# Детектор фруктов", elem_id="intro")
+        gr.Markdown(f"# {APP_TITLE}", elem_id="intro")
         original = gr.Image(visible=False, interactive=False)
         with gr.Tabs(selected="frames") as tabs:
             with gr.Tab("Проверка фото", id="frames"):
@@ -363,13 +411,14 @@ def build_app(store, detector=None):
                         analyze_button = gr.Button(
                             "Распознать кадр", variant="primary", elem_id="recognize-button",
                         )
+                        gr.Markdown("## Найдено на фото", elem_id="frame-results-heading")
                         status = gr.Textbox(
                             label="Результат", elem_id="recognition-status",
                             lines=2, max_lines=5, interactive=False,
                         )
                         counts = gr.Dataframe(
                             headers=HEADERS, datatype=["str", "str"], max_height=220,
-                            interactive=False, value=[],
+                            interactive=False, value=[], elem_id="frame-counts",
                         )
                         save_button = gr.Button("Сохранить в историю", interactive=False)
                         save_status = gr.Textbox(label="Сохранение", interactive=False)
@@ -385,15 +434,21 @@ def build_app(store, detector=None):
                         gr.Markdown("Подставлен справочный вес на один плод. Если знаешь вес точнее, измени его.")
                         with gr.Row():
                             portion_fields = [
-                                gr.Number(label=f"{label}, г/шт.", value=mass, minimum=0, min_width=120)
+                                gr.Number(
+                                    label=f"{label}, г/шт.", value=mass, minimum=0,
+                                    min_width=120, elem_classes=["weight-field"],
+                                )
                                 for label, mass in zip(NAMES, REFERENCE_MASSES, strict=True)
                             ]
                     with gr.Row(visible=False) as total_weights:
                         masses = [
-                            gr.Number(label=f"{label}, г", value=None, minimum=0, min_width=120)
+                            gr.Number(label=f"{label}, г", value=None, minimum=0,
+                                      min_width=120, elem_classes=["weight-field"])
                             for label in NAMES
                         ]
-                    nutrition_table = gr.Dataframe(headers=NUTRITION_HEADERS, interactive=False, value=[])
+                    nutrition_table = gr.Dataframe(
+                        headers=NUTRITION_HEADERS, interactive=False, value=[], elem_id="frame-nutrition",
+                    )
                     nutrition_source = gr.Markdown()
             with gr.Tab("Итоги ZIP", id="archive", visible=False) as archive_report:
                 archive_status = gr.Textbox(label="Итог по архиву", interactive=False)
@@ -425,7 +480,7 @@ def build_app(store, detector=None):
                     with gr.Row():
                         export_one = gr.Button("JSON выбранного фото")
                         export_all = gr.Button("JSON всей истории")
-                        export_file = gr.File(label="Скачать", interactive=False)
+                        export_file = gr.DownloadButton("Скачать JSON", visible=False, variant="primary")
 
         result_outputs = [
             original, output, counts, status, current_scene, save_button, save_status,
@@ -503,8 +558,10 @@ def build_app(store, detector=None):
         history_next.click(lambda page: load_history(page + 1), history_page, history_list_outputs,
                            api_name=False, concurrency_id="history")
         history_cards.select(open_scene, history_ids, history_outputs, api_name=False, concurrency_id="history")
-        export_one.click(export_selected, selected_history_id, export_file, api_name="export_scene")
-        export_all.click(store.export, outputs=export_file, api_name="export_history")
+        export_one.click(export_selected, selected_history_id, export_file,
+                         api_name="export_scene", concurrency_id="history")
+        export_all.click(prepare_history_download, outputs=export_file,
+                         api_name="export_history", concurrency_id="history")
     return app
 
 
